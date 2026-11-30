@@ -1,5 +1,8 @@
 import { parseContact } from './contact';
 import { formatContact, sendMessage } from './telegram';
+import { hashIp } from './ip';
+import { blockIp, isBlocked } from './blocked';
+import { countGlobalToday, countIpSubmissions, decide, recordSubmission } from './limits';
 
 function methodNotAllowed(allowed: string): Response {
 	return Response.json({ ok: false, error: 'method_not_allowed' }, { status: 405, headers: { Allow: allowed } });
@@ -15,6 +18,14 @@ function invalid(): Response {
 
 function deliveryFailed(): Response {
 	return Response.json({ ok: false, error: 'delivery_failed' }, { status: 502 });
+}
+
+function blocked(): Response {
+	return Response.json({ ok: false, error: 'blocked' }, { status: 403 });
+}
+
+function rateLimited(): Response {
+	return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
 }
 
 function preflight(origin: string): Response {
@@ -48,11 +59,32 @@ async function handleContact(request: Request, env: Env): Promise<Response> {
 	}
 	const contact = parseContact(body);
 	if (contact === null) return invalid();
+	const ip = request.headers.get('CF-Connecting-IP');
+	if (ip === null) {
+		throw new Error('Missing CF-Connecting-IP header');
+	}
+	const now = Math.floor(Date.now() / 1000);
+	const ipHash = await hashIp(ip, env.IP_HASH_KEY);
+
+	if (await isBlocked(env.DB, ipHash)) return blocked();
+
+	const [counts, globalToday] = await Promise.all([countIpSubmissions(env.DB, ipHash, now), countGlobalToday(env.DB, now)]);
+	const decision = decide(counts, globalToday);
+	if (decision === 'block') {
+		await blockIp(env.DB, ipHash, now);
+		return blocked();
+	}
+	if (decision === 'rate_limited') return rateLimited();
 	try {
 		await sendMessage(env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID, formatContact(contact));
 	} catch (error) {
 		console.error(error);
 		return deliveryFailed();
+	}
+	try {
+		await recordSubmission(env.DB, ipHash, now);
+	} catch (error) {
+		console.error(error);
 	}
 	return Response.json({ ok: true });
 }

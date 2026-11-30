@@ -2,13 +2,18 @@ import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 
 const validContact = { name: 'Ana', email: 'ana@example.com', message: 'Hello there' };
-const jsonHeaders = { 'Content-Type': 'application/json' };
+const jsonHeaders = {
+	'Content-Type': 'application/json',
+	'CF-Connecting-IP': '203.0.113.1',
+};
 
 describe('/contact', () => {
 	let fetchSpy: ReturnType<typeof vi.spyOn>;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: {} }));
+		await env.DB.prepare('DELETE FROM submissions').run();
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
 	});
 
 	afterEach(() => {
@@ -108,8 +113,10 @@ describe('/contact', () => {
 describe('/contact CORS', () => {
 	let fetchSpy: ReturnType<typeof vi.spyOn>;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: {} }));
+		await env.DB.prepare('DELETE FROM submissions').run();
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
 	});
 
 	afterEach(() => {
