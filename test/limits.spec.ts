@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { countGlobalToday, countIpSubmissions, decide, type IpCounts } from '../src/limits';
+import { countGlobalToday, countIpSubmissions, decide, recordSubmission, type IpCounts } from '../src/limits';
 
 const NOW = 1_800_000_000;
 const IP = 'hash-a';
@@ -90,5 +90,17 @@ describe('countGlobalToday', () => {
 	it('excludes a submission exactly one day old', async () => {
 		await insertSubmission(IP, NOW - 60 * 60 * 24);
 		expect(await countGlobalToday(env.DB, NOW)).toBe(0);
+	});
+});
+
+describe('recordSubmission', () => {
+	beforeEach(async () => {
+		await env.DB.prepare('DELETE FROM submissions').run();
+	});
+
+	it('records a submission that the counters see', async () => {
+		await recordSubmission(env.DB, IP, NOW - 60);
+		expect(await countIpSubmissions(env.DB, IP, NOW)).toEqual({ hour: 1, day: 1, week: 1, month: 1 });
+		expect(await countGlobalToday(env.DB, NOW)).toBe(1);
 	});
 });

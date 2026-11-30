@@ -55,3 +55,7 @@ export async function countGlobalToday(db: D1Database, now: number): Promise<num
 	}
 	return row.count;
 }
+
+export async function recordSubmission(db: D1Database, ipHash: string, now: number): Promise<void> {
+	await db.prepare('INSERT INTO submissions (ip_hash, created_at) VALUES (?1, ?2)').bind(ipHash, now).run();
+}
