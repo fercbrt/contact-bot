@@ -16,7 +16,7 @@ describe('isValidSecret', () => {
 		expect(isValidSecret('test-webhook-secrek', SECRET)).toBe(false);
 	});
 
-	it.each(['', 'test', `${SECRET}x`])('...: %s', (header) => {
-		expect(isValidSecret('no-secret', SECRET)).toBe(false);
+	it.each(['', 'test', `${SECRET}x`])('rejects a secret of a different length: %s', (header) => {
+		expect(isValidSecret(header, SECRET)).toBe(false);
 	});
 });

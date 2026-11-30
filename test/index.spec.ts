@@ -173,14 +173,20 @@ describe('/contact CORS', () => {
 
 describe('/telegram CORS', () => {
 	it('does not add CORS headers', async () => {
-		const res = await SELF.fetch('https://example.com/telegram', { method: 'POST' });
+		const res = await SELF.fetch('https://example.com/telegram', {
+			method: 'POST',
+			headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+		});
 		expect(res.headers.get('Access-Control-Allow-Origin')).toBeNull();
 	});
 });
 
 describe('/telegram', () => {
 	it('returns 200 with { ok: true }', async () => {
-		const res = await SELF.fetch('https://example.com/telegram', { method: 'POST' });
+		const res = await SELF.fetch('https://example.com/telegram', {
+			method: 'POST',
+			headers: { 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+		});
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ ok: true });
 	});
@@ -190,6 +196,21 @@ describe('/telegram', () => {
 		expect(res.status).toBe(405);
 		expect(res.headers.get('Allow')).toBe('POST');
 		expect(await res.json()).toEqual({ ok: false, error: 'method_not_allowed' });
+	});
+
+	it('returns 401 unauthorized without the secret header', async () => {
+		const res = await SELF.fetch('https://example.com/telegram', { method: 'POST' });
+		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({ ok: false, error: 'unauthorized' });
+	});
+
+	it('returns 401 unauthorized with a wrong secret', async () => {
+		const res = await SELF.fetch('https://example.com/telegram', {
+			method: 'POST',
+			headers: { 'X-Telegram-Bot-Api-Secret-Token': 'wrong secret' },
+		});
+		expect(res.status).toBe(401);
+		expect(await res.json()).toEqual({ ok: false, error: 'unauthorized' });
 	});
 });
 

@@ -3,6 +3,7 @@ import { formatContact, sendMessage } from './telegram';
 import { hashIp } from './ip';
 import { blockIp, isBlocked } from './blocked';
 import { countGlobalToday, countIpSubmissions, decide, recordSubmission } from './limits';
+import { isValidSecret } from './webhook';
 
 function methodNotAllowed(allowed: string): Response {
 	return Response.json({ ok: false, error: 'method_not_allowed' }, { status: 405, headers: { Allow: allowed } });
@@ -26,6 +27,10 @@ function blocked(): Response {
 
 function rateLimited(): Response {
 	return Response.json({ ok: false, error: 'rate_limited' }, { status: 429 });
+}
+
+function unauthorized(): Response {
+	return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
 }
 
 function preflight(origin: string): Response {
@@ -101,6 +106,9 @@ export default {
 		if (pathname === '/telegram') {
 			if (request.method !== 'POST') {
 				return methodNotAllowed('POST');
+			}
+			if (!isValidSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET)) {
+				return unauthorized();
 			}
 			return Response.json({ ok: true });
 		}
