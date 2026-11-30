@@ -40,3 +40,18 @@ export async function countIpSubmissions(db: D1Database, ipHash: string, now: nu
 	}
 	return row;
 }
+
+export async function countGlobalToday(db: D1Database, now: number): Promise<number> {
+	const row = await db
+		.prepare(
+			`SELECT
+						COUNT(*) AS count
+						FROM submissions WHERE created_at > ?1`,
+		)
+		.bind(now - DAY)
+		.first<{ count: number }>();
+	if (row === null) {
+		throw new Error('Global count query returned no row');
+	}
+	return row.count;
+}
