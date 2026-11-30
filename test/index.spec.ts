@@ -1,11 +1,15 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { hashIp } from '../src/ip';
+import { countIpSubmissions, recordSubmission } from '../src/limits';
+import { blockIp, isBlocked } from '../src/blocked';
 
 const validContact = { name: 'Ana', email: 'ana@example.com', message: 'Hello there' };
 const jsonHeaders = {
 	'Content-Type': 'application/json',
 	'CF-Connecting-IP': '203.0.113.1',
 };
+const IP = '203.0.113.1';
 
 describe('/contact', () => {
 	let fetchSpy: ReturnType<typeof vi.spyOn>;
@@ -199,5 +203,74 @@ describe('unknown routes', () => {
 	it('returns 404 for /contact/ with trailing slash', async () => {
 		const res = await SELF.fetch('https://example.com/contact/', { method: 'POST' });
 		expect(res.status).toBe(404);
+	});
+});
+
+function postContact(): Promise<Response> {
+	return SELF.fetch('https://example.com/contact', {
+		method: 'POST',
+		body: JSON.stringify(validContact),
+		headers: jsonHeaders,
+	});
+}
+
+describe('/contact rate limits', () => {
+	let fetchSpy: ReturnType<typeof vi.spyOn>;
+	let ipHash: string;
+	let now: number;
+
+	beforeEach(async () => {
+		fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: {} }));
+		await env.DB.prepare('DELETE FROM submissions').run();
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
+		ipHash = await hashIp(IP, env.IP_HASH_KEY);
+		now = Math.floor(Date.now() / 1000);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('records a delivered submission', async () => {
+		expect((await postContact()).status).toBe(200);
+		expect((await countIpSubmissions(env.DB, ipHash, now)).hour).toBe(1);
+	});
+
+	it('does not record a submission when Telegram fails', async () => {
+		fetchSpy.mockImplementation(async () => Response.json({ ok: false, description: 'Bad Request' }, { status: 400 }));
+		expect((await postContact()).status).toBe(502);
+		expect((await countIpSubmissions(env.DB, ipHash, now)).hour).toBe(0);
+	});
+
+	it('returns 403 blocked for a blocked ip without calling Telegram', async () => {
+		await blockIp(env.DB, ipHash, now);
+		const res = await postContact();
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({ ok: false, error: 'blocked' });
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it('returns 429 rate_limited after reaching the hourly limit', async () => {
+		expect((await postContact()).status).toBe(200);
+		expect((await postContact()).status).toBe(200);
+		const res = await postContact();
+		expect(res.status).toBe(429);
+		expect(await res.json()).toEqual({ ok: false, error: 'rate_limited' });
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+	});
+
+	it('blocks an ip that reached the monthly limit', async () => {
+		for (let i = 0; i < 5; i++) {
+			await recordSubmission(env.DB, ipHash, now - 60 * 60 * 24 * 10);
+		}
+		expect((await postContact()).status).toBe(403);
+		expect(await isBlocked(env.DB, ipHash)).toBe(true);
+	});
+
+	it('returns 429 when the global daily limit is reached', async () => {
+		for (let i = 0; i < 20; i++) {
+			await recordSubmission(env.DB, `other-${i}`, now - 60);
+		}
+		expect((await postContact()).status).toBe(429);
 	});
 });
