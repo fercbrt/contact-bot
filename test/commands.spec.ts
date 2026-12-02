@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { blockIp } from '../src/blocked';
-import { handleCommand, statsText } from '../src/commands';
+import { blockedText, handleCommand, statsText } from '../src/commands';
 import { recordSubmission } from '../src/limits';
 
 const NOW = 1_800_000_000;
@@ -35,5 +35,34 @@ describe('handleCommand', () => {
 		expect(await handleCommand(text, env.DB, NOW)).toContain(
 			['Commands:', '/stats - submissions in the last 24 h and blocked IPs'].join('\n'),
 		);
+	});
+
+	it('answers /blocked with the blocked list', async () => {
+		expect(await handleCommand('/blocked', env.DB, NOW)).toBe(await blockedText(env.DB));
+	});
+});
+
+describe('blockedText', () => {
+	beforeEach(async () => {
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
+	});
+
+	it('says there are no blocked ips when the list is empty', async () => {
+		expect(await blockedText(env.DB)).toBe('No blocked IPs');
+	});
+
+	it('lists the newest first with a short id and the date', async () => {
+		await blockIp(env.DB, 'a'.repeat(64), NOW - 60 * 60 * 24);
+		await blockIp(env.DB, 'b'.repeat(64), NOW);
+		expect(await blockedText(env.DB)).toBe('Blocked IPs (2):\nbbbbbbbb  2027-01-15\naaaaaaaa  2027-01-14');
+	});
+
+	it('shows the total but lists at most 20', async () => {
+		for (let i = 0; i < 25; i++) {
+			await blockIp(env.DB, `hash-${i}`, NOW + i);
+		}
+		const lines = (await blockedText(env.DB)).split('\n');
+		expect(lines[0]).toBe('Blocked IPs (25):');
+		expect(lines).toHaveLength(21);
 	});
 });
