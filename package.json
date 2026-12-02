@@ -8,7 +8,8 @@
     "start": "wrangler dev",
     "test": "vitest",
     "cf-typegen": "wrangler types",
-    "format": "prettier --write src test"
+    "format": "prettier --write src test",
+    "check": "prettier --check src test && tsc --noEmit && tsc --noEmit -p test && vitest run"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.4.3",
@@ -17,5 +18,6 @@
     "typescript": "^5.5.2",
     "vitest": "~5.0.3",
     "wrangler": "^4.167.0"
-  }
+  },
+  "license": "MIT"
 }
