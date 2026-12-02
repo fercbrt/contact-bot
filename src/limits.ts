@@ -4,7 +4,7 @@ const WEEK = 7 * DAY;
 const MONTH = 30 * DAY;
 
 const IP_LIMITS = { hour: 2, day: 3, week: 4, month: 5 };
-const GLOBAL_DAILY_LIMIT = 20;
+export const GLOBAL_DAILY_LIMIT = 20;
 
 export interface IpCounts {
 	hour: number;

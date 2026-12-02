@@ -9,3 +9,17 @@ export async function blockIp(db: D1Database, ipHash: string, now: number): Prom
 		.bind(ipHash, now)
 		.run();
 }
+
+export async function countBlocked(db: D1Database): Promise<number> {
+	const row = await db
+		.prepare(
+			`SELECT
+                    COUNT(*) AS count
+                    FROM blocked_ips`,
+		)
+		.first<{ count: number }>();
+	if (row === null) {
+		throw new Error('Blocked count query returned no row');
+	}
+	return row.count;
+}

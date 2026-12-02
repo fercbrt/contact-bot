@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { blockIp, isBlocked } from '../src/blocked';
+import { blockIp, countBlocked, isBlocked } from '../src/blocked';
 
 const NOW = 1_800_000_000;
 const IP = 'hash-a';
@@ -30,4 +30,10 @@ describe('blocked ips', () => {
 		const row = await env.DB.prepare('SELECT blocked_at FROM blocked_ips WHERE ip_hash = ?1').bind(IP).first<{ blocked_at: number }>();
 		expect(row?.blocked_at).toBe(NOW);
 	});
+
+	it('counts blocked ips', async () => {
+        await blockIp(env.DB, 'hash-a', NOW);
+        await blockIp(env.DB, 'hash-b', NOW);
+        expect(await countBlocked(env.DB)).toBe(2);
+});
 });
