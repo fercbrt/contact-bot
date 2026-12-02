@@ -66,3 +66,31 @@ describe('blockedText', () => {
 		expect(lines).toHaveLength(21);
 	});
 });
+
+describe('unblockText', () => {
+	beforeEach(async () => {
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
+	});
+
+	it('unblocks by id and confirms it', async () => {
+		await blockIp(env.DB, 'a'.repeat(64), NOW);
+		expect(await handleCommand('/unblock aaaaaaaa', env.DB, NOW)).toBe('Unblocked aaaaaaaa');
+		expect(await blockedText(env.DB)).toBe('No blocked IPs');
+	});
+
+	it('accepts an uppercase id', async () => {
+		await blockIp(env.DB, 'a'.repeat(64), NOW);
+		expect(await handleCommand('/unblock AAAAAAAA', env.DB, NOW)).toBe('Unblocked aaaaaaaa');
+	});
+
+	it('reports an unknown id', async () => {
+		expect(await handleCommand('/unblock bbbbbbbb', env.DB, NOW)).toBe('No blocked IP with id bbbbbbbb');
+	});
+
+	it.each(['/unblock', '/unblock abc', '/unblock aaaaaaaaa', '/unblock %%%%%%%%', '/unblock zzzzzzzz'])(
+		'answers %s with the usage text',
+		async (text) => {
+			expect(await handleCommand(text, env.DB, NOW)).toContain('Usage: /unblock <id>');
+		},
+	);
+});
