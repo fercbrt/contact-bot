@@ -3,19 +3,38 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { hashIp } from '../src/ip';
 import { countIpSubmissions, recordSubmission } from '../src/limits';
 import { blockIp, isBlocked } from '../src/blocked';
+import { SITEVERIFY_URL } from '../src/antispam';
 
-const validContact = { name: 'Ana', email: 'ana@example.com', message: 'Hello there' };
+const IP = '203.0.113.1';
+const validContact = { name: 'Ana', email: 'ana@example.com', message: 'Hello there', turnstileToken: 'test-turnstile-token' };
 const jsonHeaders = {
 	'Content-Type': 'application/json',
-	'CF-Connecting-IP': '203.0.113.1',
+	'CF-Connecting-IP': IP,
 };
-const IP = '203.0.113.1';
+
+const telegramOk = () => Response.json({ ok: true, result: {} });
+const telegramFails = () => Response.json({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }, { status: 400 });
+
+// Fakes both outbound services: Turnstile siteverify and the Telegram Bot API.
+function mockFetch(telegram: () => Response = telegramOk, turnstileSuccess = true) {
+	return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+		const url = input instanceof Request ? input.url : String(input);
+		if (url === SITEVERIFY_URL) return Response.json({ success: turnstileSuccess });
+		return telegram();
+	});
+}
+
+type FetchSpy = ReturnType<typeof mockFetch>;
+
+function telegramCalls(spy: FetchSpy) {
+	return spy.mock.calls.filter(([input]) => String(input).startsWith('https://api.telegram.org/'));
+}
 
 describe('/contact', () => {
-	let fetchSpy: ReturnType<typeof vi.spyOn>;
+	let fetchSpy: FetchSpy;
 
 	beforeEach(async () => {
-		fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: {} }));
+		fetchSpy = mockFetch();
 		await env.DB.prepare('DELETE FROM submissions').run();
 		await env.DB.prepare('DELETE FROM blocked_ips').run();
 	});
@@ -83,8 +102,9 @@ describe('/contact', () => {
 			headers: jsonHeaders,
 			body: JSON.stringify(validContact),
 		});
-		expect(fetchSpy).toHaveBeenCalledTimes(1);
-		const [url, init] = fetchSpy.mock.calls[0];
+		const calls = telegramCalls(fetchSpy);
+		expect(calls).toHaveLength(1);
+		const [url, init] = calls[0];
 		expect(url).toBe('https://api.telegram.org/bottest-token/sendMessage');
 		const sent = JSON.parse(init?.body as string);
 		expect(sent.chat_id).toBe('123');
@@ -101,9 +121,7 @@ describe('/contact', () => {
 	});
 
 	it('returns 502 delivery_failed when Telegram fails', async () => {
-		fetchSpy.mockImplementation(async () =>
-			Response.json({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }, { status: 400 }),
-		);
+		fetchSpy = mockFetch(telegramFails);
 		const res = await SELF.fetch('https://example.com/contact', {
 			method: 'POST',
 			headers: jsonHeaders,
@@ -115,10 +133,10 @@ describe('/contact', () => {
 });
 
 describe('/contact CORS', () => {
-	let fetchSpy: ReturnType<typeof vi.spyOn>;
+	let fetchSpy: FetchSpy;
 
 	beforeEach(async () => {
-		fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: {} }));
+		fetchSpy = mockFetch();
 		await env.DB.prepare('DELETE FROM submissions').run();
 		await env.DB.prepare('DELETE FROM blocked_ips').run();
 	});
@@ -158,9 +176,7 @@ describe('/contact CORS', () => {
 	});
 
 	it('adds the allowed origin to a 502 response', async () => {
-		fetchSpy.mockImplementation(async () =>
-			Response.json({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }, { status: 400 }),
-		);
+		fetchSpy = mockFetch(telegramFails);
 		const res = await SELF.fetch('https://example.com/contact', {
 			method: 'POST',
 			headers: jsonHeaders,
@@ -275,12 +291,12 @@ function postContact(): Promise<Response> {
 }
 
 describe('/contact rate limits', () => {
-	let fetchSpy: ReturnType<typeof vi.spyOn>;
+	let fetchSpy: FetchSpy;
 	let ipHash: string;
 	let now: number;
 
 	beforeEach(async () => {
-		fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true, result: {} }));
+		fetchSpy = mockFetch();
 		await env.DB.prepare('DELETE FROM submissions').run();
 		await env.DB.prepare('DELETE FROM blocked_ips').run();
 		ipHash = await hashIp(IP, env.IP_HASH_KEY);
@@ -297,7 +313,7 @@ describe('/contact rate limits', () => {
 	});
 
 	it('does not record a submission when Telegram fails', async () => {
-		fetchSpy.mockImplementation(async () => Response.json({ ok: false, description: 'Bad Request' }, { status: 400 }));
+		fetchSpy = mockFetch(telegramFails);
 		expect((await postContact()).status).toBe(502);
 		expect((await countIpSubmissions(env.DB, ipHash, now)).hour).toBe(0);
 	});
@@ -307,7 +323,7 @@ describe('/contact rate limits', () => {
 		const res = await postContact();
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({ ok: false, error: 'blocked' });
-		expect(fetchSpy).not.toHaveBeenCalled();
+		expect(telegramCalls(fetchSpy)).toHaveLength(0);
 	});
 
 	it('returns 429 rate_limited after reaching the hourly limit', async () => {
@@ -316,7 +332,7 @@ describe('/contact rate limits', () => {
 		const res = await postContact();
 		expect(res.status).toBe(429);
 		expect(await res.json()).toEqual({ ok: false, error: 'rate_limited' });
-		expect(fetchSpy).toHaveBeenCalledTimes(2);
+		expect(telegramCalls(fetchSpy)).toHaveLength(2);
 	});
 
 	it('blocks an ip that reached the monthly limit', async () => {
@@ -332,5 +348,63 @@ describe('/contact rate limits', () => {
 			await recordSubmission(env.DB, `other-${i}`, now - 60);
 		}
 		expect((await postContact()).status).toBe(429);
+	});
+});
+
+describe('/contact anti-spam', () => {
+	let fetchSpy: FetchSpy;
+	let ipHash: string;
+
+	beforeEach(async () => {
+		fetchSpy = mockFetch();
+		await env.DB.prepare('DELETE FROM submissions').run();
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
+		ipHash = await hashIp(IP, env.IP_HASH_KEY);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function post(body: unknown): Promise<Response> {
+		return SELF.fetch('https://example.com/contact', { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) });
+	}
+
+	it('answers a filled honeypot with a silent 200 and sends nothing', async () => {
+		const res = await post({ ...validContact, website: 'https://spam.example' });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ ok: true });
+		expect(fetchSpy).not.toHaveBeenCalled();
+		expect((await countIpSubmissions(env.DB, ipHash, Math.floor(Date.now() / 1000))).hour).toBe(0);
+	});
+
+	it('accepts an empty honeypot field', async () => {
+		expect((await post({ ...validContact, website: '' })).status).toBe(200);
+	});
+
+	it('returns 400 captcha_failed without a Turnstile token', async () => {
+		const { turnstileToken, ...withoutToken } = validContact;
+		const res = await post(withoutToken);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ ok: false, error: 'captcha_failed' });
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
+
+	it('returns 400 captcha_failed when Turnstile rejects the token', async () => {
+		fetchSpy = mockFetch(telegramOk, false);
+		const res = await post(validContact);
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({ ok: false, error: 'captcha_failed' });
+		expect(res.headers.get('Access-Control-Allow-Origin')).toBe(env.ALLOWED_ORIGIN);
+		expect(telegramCalls(fetchSpy)).toHaveLength(0);
+	});
+
+	it('verifies the token with the secret key and the client ip', async () => {
+		await post(validContact);
+		const call = fetchSpy.mock.calls.find(([input]) => String(input) === SITEVERIFY_URL);
+		const params = new URLSearchParams(call?.[1]?.body as URLSearchParams);
+		expect(params.get('secret')).toBe(env.TURNSTILE_SECRET_KEY);
+		expect(params.get('response')).toBe(validContact.turnstileToken);
+		expect(params.get('remoteip')).toBe(IP);
 	});
 });

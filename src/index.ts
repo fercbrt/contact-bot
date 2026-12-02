@@ -5,6 +5,7 @@ import { blockIp, isBlocked } from './blocked';
 import { countGlobalToday, countIpSubmissions, decide, recordSubmission } from './limits';
 import { isValidSecret, parseAdminText } from './webhook';
 import { handleCommand } from './commands';
+import { isHoneypotFilled, readTurnstileToken, verifyTurnstile } from './antispam';
 
 function methodNotAllowed(allowed: string): Response {
 	return Response.json({ ok: false, error: 'method_not_allowed' }, { status: 405, headers: { Allow: allowed } });
@@ -16,6 +17,10 @@ function notFound(): Response {
 
 function invalid(): Response {
 	return Response.json({ ok: false, error: 'invalid' }, { status: 400 });
+}
+
+function captchaFailed(): Response {
+	return Response.json({ ok: false, error: 'captcha_failed' }, { status: 400 });
 }
 
 function deliveryFailed(): Response {
@@ -63,12 +68,17 @@ async function handleContact(request: Request, env: Env): Promise<Response> {
 	} catch {
 		return invalid();
 	}
+	// Bots that fill the hidden field get a normal-looking success, so they
+	// have no signal to adapt to; nothing is sent or recorded.
+	if (isHoneypotFilled(body)) return Response.json({ ok: true });
 	const contact = parseContact(body);
 	if (contact === null) return invalid();
 	const ip = request.headers.get('CF-Connecting-IP');
 	if (ip === null) {
 		throw new Error('Missing CF-Connecting-IP header');
 	}
+	const token = readTurnstileToken(body);
+	if (token === null || !(await verifyTurnstile(env.TURNSTILE_SECRET_KEY, token, ip))) return captchaFailed();
 	const now = Math.floor(Date.now() / 1000);
 	const ipHash = await hashIp(ip, env.IP_HASH_KEY);
 
@@ -96,7 +106,7 @@ async function handleContact(request: Request, env: Env): Promise<Response> {
 }
 
 function webhookReply(chatId: string, text: string): Response {
-	return Response.json({ method: 'sendMessage', chat_id: chatId, text: text });
+	return Response.json({ method: 'sendMessage', chat_id: chatId, text });
 }
 
 async function handleTelegram(request: Request, env: Env): Promise<Response> {

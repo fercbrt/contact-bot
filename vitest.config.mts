@@ -12,6 +12,7 @@ export default defineConfig({
 					TEST_MIGRATIONS: await readD1Migrations('./migrations'),
 					IP_HASH_KEY: 'test-ip-key',
 					TELEGRAM_WEBHOOK_SECRET: 'test-webhook-secret',
+					TURNSTILE_SECRET_KEY: 'test-turnstile-secret',
 				},
 			},
 		}),
