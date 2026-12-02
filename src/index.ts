@@ -2,7 +2,7 @@ import { parseContact } from './contact';
 import { formatContact, sendMessage } from './telegram';
 import { hashIp } from './ip';
 import { blockIp, isBlocked } from './blocked';
-import { countGlobalToday, countIpSubmissions, decide, recordSubmission } from './limits';
+import { countGlobalToday, countIpSubmissions, decide, deleteOldSubmissions, recordSubmission } from './limits';
 import { isValidSecret, parseAdminText } from './webhook';
 import { handleCommand } from './commands';
 import { isHoneypotFilled, readTurnstileToken, verifyTurnstile } from './antispam';
@@ -142,5 +142,14 @@ export default {
 		}
 
 		return notFound();
+	},
+
+	async scheduled(controller, env, ctx): Promise<void> {
+		const now = Math.floor(controller.scheduledTime / 1000);
+		ctx.waitUntil(
+			deleteOldSubmissions(env.DB, now).then((deleted) => {
+				console.log(`Cleanup: deleted ${deleted} old submissions`);
+			}),
+		);
 	},
 } satisfies ExportedHandler<Env>;

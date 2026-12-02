@@ -28,6 +28,10 @@
 	 * Note: Use secrets to store sensitive data.
 	 * https://developers.cloudflare.com/workers/configuration/secrets/
 	 */
+	// Daily cleanup of old submissions (UTC)
+	"triggers": {
+		"crons": ["0 3 * * *"]
+	},
 	"vars": {
 		"ALLOWED_ORIGIN": "https://fercbrt.es"
 	},

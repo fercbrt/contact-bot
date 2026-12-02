@@ -59,3 +59,13 @@ export async function countGlobalToday(db: D1Database, now: number): Promise<num
 export async function recordSubmission(db: D1Database, ipHash: string, now: number): Promise<void> {
 	await db.prepare('INSERT INTO submissions (ip_hash, created_at) VALUES (?1, ?2)').bind(ipHash, now).run();
 }
+
+// Submissions older than the longest window (30 days) no longer affect any
+// limit, so they are deleted (data minimisation). Returns how many were removed.
+export async function deleteOldSubmissions(db: D1Database, now: number): Promise<number> {
+	const result = await db
+		.prepare('DELETE FROM submissions WHERE created_at <= ?1')
+		.bind(now - MONTH)
+		.run();
+	return result.meta.changes;
+}
