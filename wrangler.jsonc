@@ -41,7 +41,9 @@
 			"database_name": "contact-bot-db",
 			"database_id": "5e7d79d3-77c9-49f8-809e-40442c288e7f"
 		}
-	]
+	],
+	"workers_dev": false,
+	"routes": [{ "pattern": "contact.fercbrt.es", "custom_domain": true }],
 	/**
 	 * Static Assets
 	 * https://developers.cloudflare.com/workers/static-assets/binding/
