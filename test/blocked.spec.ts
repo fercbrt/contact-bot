@@ -32,8 +32,8 @@ describe('blocked ips', () => {
 	});
 
 	it('counts blocked ips', async () => {
-        await blockIp(env.DB, 'hash-a', NOW);
-        await blockIp(env.DB, 'hash-b', NOW);
-        expect(await countBlocked(env.DB)).toBe(2);
-});
+		await blockIp(env.DB, 'hash-a', NOW);
+		await blockIp(env.DB, 'hash-b', NOW);
+		expect(await countBlocked(env.DB)).toBe(2);
+	});
 });
