@@ -181,7 +181,24 @@ describe('/telegram CORS', () => {
 	});
 });
 
+function postUpdate(update: unknown): Promise<Response> {
+	return SELF.fetch('https://example.com/telegram', {
+		method: 'POST',
+		headers: {
+			'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET,
+			'Content-Type': 'application/json',
+		},
+		body: JSON.stringify(update),
+	});
+}
+
+const adminChat = { id: Number(env.TELEGRAM_CHAT_ID) };
+
 describe('/telegram', () => {
+	beforeEach(async () => {
+		await env.DB.prepare('DELETE FROM submissions').run();
+		await env.DB.prepare('DELETE FROM blocked_ips').run();
+	});
 	it('returns 200 with { ok: true }', async () => {
 		const res = await SELF.fetch('https://example.com/telegram', {
 			method: 'POST',
@@ -211,6 +228,28 @@ describe('/telegram', () => {
 		});
 		expect(res.status).toBe(401);
 		expect(await res.json()).toEqual({ ok: false, error: 'unauthorized' });
+	});
+
+	it('replies to /stats from the admin chat', async () => {
+		const res = await postUpdate({ update_id: 1, message: { chat: adminChat, text: '/stats' } });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			method: 'sendMessage',
+			chat_id: env.TELEGRAM_CHAT_ID,
+			text: 'Stats\nSubmissions (24 h): 0/20\nBlocked IPs: 0',
+		});
+	});
+
+	it('replies with the help text to an unknown command', async () => {
+		const res = await postUpdate({ update_id: 1, message: { chat: adminChat, text: '/unknown' } });
+		const body = (await res.json()) as { text: string };
+		expect(body.text).toContain('Commands:');
+	});
+
+	it('ignores messages from other chats', async () => {
+		const res = await postUpdate({ update_id: 1, message: { chat: { id: 999 }, text: '/stats' } });
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ ok: true });
 	});
 });
 

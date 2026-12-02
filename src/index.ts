@@ -3,7 +3,8 @@ import { formatContact, sendMessage } from './telegram';
 import { hashIp } from './ip';
 import { blockIp, isBlocked } from './blocked';
 import { countGlobalToday, countIpSubmissions, decide, recordSubmission } from './limits';
-import { isValidSecret } from './webhook';
+import { isValidSecret, parseAdminText } from './webhook';
+import { handleCommand } from './commands';
 
 function methodNotAllowed(allowed: string): Response {
 	return Response.json({ ok: false, error: 'method_not_allowed' }, { status: 405, headers: { Allow: allowed } });
@@ -94,6 +95,23 @@ async function handleContact(request: Request, env: Env): Promise<Response> {
 	return Response.json({ ok: true });
 }
 
+function webhookReply(chatId: string, text: string): Response {
+	return Response.json({ method: 'sendMessage', chat_id: chatId, text: text });
+}
+
+async function handleTelegram(request: Request, env: Env): Promise<Response> {
+	let body: unknown;
+	try {
+		body = await request.json();
+	} catch {
+		return Response.json({ ok: true });
+	}
+	const text = parseAdminText(body, env.TELEGRAM_CHAT_ID);
+	if (text === null) return Response.json({ ok: true });
+	const now = Math.floor(Date.now() / 1000);
+	return webhookReply(env.TELEGRAM_CHAT_ID, await handleCommand(text, env.DB, now));
+}
+
 export default {
 	async fetch(request, env, ctx): Promise<Response> {
 		const { pathname } = new URL(request.url);
@@ -110,7 +128,7 @@ export default {
 			if (!isValidSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET)) {
 				return unauthorized();
 			}
-			return Response.json({ ok: true });
+			return handleTelegram(request, env);
 		}
 
 		return notFound();
